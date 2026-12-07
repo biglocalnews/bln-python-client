@@ -83,3 +83,11 @@ def test_upload_file_retries_and_surfaces_503(tmp_path):
     # the existing @retry(tries=4) decorator already retries the call
     assert post.call_count == 4
     assert sleep.call_count == 3
+
+
+def test_get_upload_uri_reports_nonstandard_status():
+    """A status code missing from http.client.responses does not raise KeyError."""
+    with mock.patch.object(client.requests, "post", return_value=_response(520)):
+        uri, err = client._get_upload_uri("https://x/graphql", "t", "p", "a.csv")
+    assert uri is None
+    assert "HTTP 520" in err
