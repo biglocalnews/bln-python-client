@@ -502,15 +502,25 @@ def _get_upload_uri(endpoint, token, projectId, path):
                 "fileName": fname,
             }
         },
+        ungraphql=False,
     )
-    if not data:
-        return None, "No data returned from _get_upload_url"
+    # An HTTP failure comes back as (None, <status phrase>), so check err
+    # before data, or the real cause is replaced by a generic message.
     if err:
-        return None, err
-    data = data["createFileUploadUri"]
-    if data["err"]:
-        return None, data["err"]
-    return data["ok"], None
+        return None, f"createFileUploadUri request failed: {err}"
+    if not isinstance(data, dict):
+        return None, "No data returned from _get_upload_url"
+    result = (data.get("data") or {}).get("createFileUploadUri")
+    if not result:
+        # GraphQL reports errors in a top-level "errors" list with null data
+        errors = data.get("errors") or []
+        messages = [e.get("message", str(e)) for e in errors if isinstance(e, dict)]
+        if messages:
+            return None, "createFileUploadUri failed: " + "; ".join(messages)
+        return None, "No data returned from _get_upload_url"
+    if result.get("err"):
+        return None, result["err"]
+    return result["ok"], None
 
 
 def _put(path, uri):
