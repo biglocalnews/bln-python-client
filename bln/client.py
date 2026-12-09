@@ -346,7 +346,7 @@ class Client:
             return
         with requests.get(uri["uri"], stream=True) as r:
             if r.status_code != requests.codes.ok:
-                raise APIException(responses[r.status_code])
+                raise APIException(_status_message(r.status_code))
             output_path = os.path.join(output_dir, filename)
             with open(output_path, "wb") as f:
                 for chunk in r.iter_content(chunk_size=1024 * 1024):
@@ -434,6 +434,12 @@ class Client:
         return files
 
 
+def _status_message(status_code):
+    # http.client.responses has no entry for non-standard codes such as
+    # 520 from a proxy; a bare lookup raised KeyError, which @retry ignores.
+    return responses.get(status_code, f"HTTP {status_code}")
+
+
 def _gql(
     endpoint,
     token,
@@ -445,7 +451,7 @@ def _gql(
     headers = {"Authorization": f"JWT {token}"}
     res = requests.post(endpoint, json=inpt, headers=headers)
     if res.status_code != requests.codes.ok:
-        return None, responses[res.status_code]
+        return None, _status_message(res.status_code)
     data = res.json()
     if ungraphql:
         data = _ungraphql(data)
@@ -502,15 +508,25 @@ def _get_upload_uri(endpoint, token, projectId, path):
                 "fileName": fname,
             }
         },
+        ungraphql=False,
     )
-    if not data:
-        return None, "No data returned from _get_upload_url"
+    # An HTTP failure comes back as (None, <status phrase>), so check err
+    # before data, or the real cause is replaced by a generic message.
     if err:
-        return None, err
-    data = data["createFileUploadUri"]
-    if data["err"]:
-        return None, data["err"]
-    return data["ok"], None
+        return None, f"createFileUploadUri request failed: {err}"
+    if not isinstance(data, dict):
+        return None, "No data returned from _get_upload_url"
+    result = (data.get("data") or {}).get("createFileUploadUri")
+    if not result:
+        # GraphQL reports errors in a top-level "errors" list with null data
+        errors = data.get("errors") or []
+        messages = [e.get("message", str(e)) for e in errors if isinstance(e, dict)]
+        if messages:
+            return None, "createFileUploadUri failed: " + "; ".join(messages)
+        return None, "No data returned from _get_upload_url"
+    if result.get("err"):
+        return None, result["err"]
+    return result["ok"], None
 
 
 def _put(path, uri):
@@ -521,7 +537,7 @@ def _put(path, uri):
     with open(path, "rb") as f:
         res = requests.put(uri, data=f, headers=headers)
         if res.status_code != requests.codes.ok:
-            return responses[res.status_code]
+            return _status_message(res.status_code)
 
 
 def _put_string(string, uri):
@@ -531,7 +547,7 @@ def _put_string(string, uri):
     }
     res = requests.put(uri, data=string.encode("utf-8"), headers=headers)
     if res.status_code != requests.codes.ok:
-        return responses[res.status_code]
+        return _status_message(res.status_code)
 
 
 def _select_idx(options):
